@@ -1,0 +1,2 @@
+# Build-time dependency only. Running `python main.py` needs no pip install.
+pyinstaller>=5.0

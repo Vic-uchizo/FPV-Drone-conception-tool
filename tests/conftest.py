@@ -57,14 +57,12 @@ def app(tk_root):
         patch.object(ui.messagebox, "showinfo") as showinfo,
         patch.object(ui.messagebox, "showwarning") as showwarning,
         patch.object(ui.filedialog, "asksaveasfilename", return_value="") as asksaveasfilename,
-        patch.object(ui.webbrowser, "open") as webopen,
     ):
         dialogs = SimpleNamespace(
             showerror=showerror,
             showinfo=showinfo,
             showwarning=showwarning,
             asksaveasfilename=asksaveasfilename,
-            webopen=webopen,
         )
         application = ui.App(tk_root)
         yield application, dialogs

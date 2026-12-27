@@ -13,6 +13,7 @@ from .models import (
     MissionRequirements,
     Performance,
     Recommendation,
+    WeightConstraint,
 )
 from .recommendations import recommend
 from . import formulas
@@ -24,6 +25,7 @@ __all__ = [
     "MissionRequirements",
     "Performance",
     "Recommendation",
+    "WeightConstraint",
     "recommend",
     "formulas",
 ]

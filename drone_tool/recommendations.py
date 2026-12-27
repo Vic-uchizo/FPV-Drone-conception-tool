@@ -29,7 +29,14 @@ from .formulas import (
     tip_speed_mach,
     wot_electrical_power_w,
 )
-from .models import ComponentSpec, Goal, MissionRequirements, Performance, Recommendation
+from .models import (
+    ComponentSpec,
+    Goal,
+    MissionRequirements,
+    Performance,
+    Recommendation,
+    WeightConstraint,
+)
 
 
 def nearest_step(value: float, steps: tuple) -> float:
@@ -38,6 +45,20 @@ def nearest_step(value: float, steps: tuple) -> float:
         raise ValueError("steps must not be empty")
     # Use min with key (distance, value) so ties pick the higher value (round up).
     return min(steps, key=lambda s: (abs(float(s) - float(value)), -float(s)))
+
+
+def format_prop_code(diameter_in: float, pitch_in: float) -> str:
+    """Return a 4-digit FPV prop size code like 3525 (3.5x2.5) or 5043 (5.0x4.3)."""
+    if diameter_in <= 0 or pitch_in <= 0:
+        raise ValueError(
+            f"Prop diameter and pitch must be positive, got diameter={diameter_in!r}, pitch={pitch_in!r}."
+        )
+    if diameter_in < 10:
+        diameter_code = f"{int(round(diameter_in * 10)):02d}"
+    else:
+        diameter_code = f"{int(round(diameter_in)):02d}"
+    pitch_code = f"{int(round(pitch_in * 10)):02d}"
+    return diameter_code + pitch_code
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -83,7 +104,7 @@ def auto_vtx_power_mw(range_km: float, goal: Goal) -> int:
 
 
 def _format_prop(diameter_in: float, pitch_in: float, blades: int) -> str:
-    # Format compactly (e.g. 5.0x4.6x3)
+    """Backward-compatible prop formatter (kept for internal reuse)."""
     def fmt(v: float) -> str:
         # keep one decimal when meaningful, else integer-like
         if abs(v - round(v)) < 1e-9:
@@ -203,8 +224,9 @@ def recommend(requirements: MissionRequirements) -> Recommendation:
 
     # Step 8: components
     blades = int(profile["blades"])
-    prop_name = f"{_format_prop(diameter, pitch, blades)} propeller"
-    prop_specs = f"Diameter {diameter:.2f} in, pitch {pitch:.2f} in, {blades}-blade"
+    prop_code = format_prop_code(diameter, pitch)
+    prop_name = f"{prop_code} {blades}-blade propeller"
+    prop_specs = f"Code {prop_code}, Diameter {diameter:.2f} in, pitch {pitch:.2f} in, {blades}-blade"
     prop_rationale = (
         f"Matches {catalog['label']} class; pitch adjusted by {profile['pitch_delta_in']:+.1f} in for {profile['label'].lower()}."
     )
@@ -276,9 +298,14 @@ def recommend(requirements: MissionRequirements) -> Recommendation:
     # Step 9: warnings
     warnings: list[str] = []
     target_tw = float(profile["target_tw"])
-    if tw < target_tw:
+    # For sub-250 micro builds, allow the physically realistic T/W envelope for
+    # tiny whoops (small props/cells make generic targets overly strict).
+    effective_target_tw = target_tw
+    if req.weight_constraint == WeightConstraint.SUB_250 and req.size.name == "WHOOP_65":
+        effective_target_tw = min(target_tw, 2.5)
+    if tw < effective_target_tw:
         warnings.append(
-            f"Thrust-to-weight {tw:.2f} is below target {target_tw:.2f} for {profile['label'].lower()}. "
+            f"Thrust-to-weight {tw:.2f} is below target {effective_target_tw:.2f} for {profile['label'].lower()}. "
             "Consider smaller prop pitch, higher Kv, lighter build, or more cells."
         )
     if hover_thr_raw > 0.8:
@@ -318,12 +345,17 @@ def recommend(requirements: MissionRequirements) -> Recommendation:
             f"Payload {req.payload_g:.0f} g is heavy (> 40% of base+battery {base_plus_batt:.0f} g). "
             "Expect reduced agility, endurance and higher hover throttle."
         )
+    if req.weight_constraint == WeightConstraint.SUB_250 and total_weight > 250.0:
+        warnings.append(
+            f"Estimated AUW {total_weight:.1f} g exceeds 250 g sub-250 limit. "
+            "Reduce battery/payload/size or choose a smaller class."
+        )
 
     # Step 10: verdict and summary
     verdict = "REVIEW" if warnings else "OK"
     summary = (
         f"{catalog['label']} / {profile['label']}: {cells}S {int(capacity_mah)} mAh, "
-        f"{_format_prop(diameter, pitch, blades)} props, {kv} Kv motors. "
+        f"{prop_code} {blades}-blade props, {kv} Kv motors. "
         f"Estimated T/W {tw:.2f}, flight {achieved_time:.2f} min, range {estimated_range:.2f} km."
     )
 

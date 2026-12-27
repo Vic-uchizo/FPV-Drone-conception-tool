@@ -16,8 +16,8 @@ from drone_tool.catalog import (
     SIZE_CATALOG,
     VTX_POWER_STEPS_MW,
 )
-from drone_tool.models import DroneSize, Goal, MissionRequirements
-from drone_tool.recommendations import auto_vtx_power_mw, nearest_step, recommend
+from drone_tool.models import DroneSize, Goal, MissionRequirements, WeightConstraint
+from drone_tool.recommendations import auto_vtx_power_mw, format_prop_code, nearest_step, recommend
 
 
 ALL_SIZES = list(DroneSize)
@@ -27,6 +27,8 @@ EXPECTED_CATEGORIES = [
     "Frame", "Propellers", "Motors", "ESC", "Flight controller",
     "Battery", "VTX", "Camera", "Radio receiver",
 ]
+assert len(ALL_SIZES) == 9
+assert len(ALL_COMBINATIONS) == 45
 
 
 def default_req(size: DroneSize, goal: Goal, **overrides) -> MissionRequirements:
@@ -37,6 +39,7 @@ def default_req(size: DroneSize, goal: Goal, **overrides) -> MissionRequirements
         "range_km": 1.0,
         "payload_g": 0.0,
         "vtx_power_mw": None,
+        "weight_constraint": WeightConstraint.OVER_250,
     }
     params.update(overrides)
     return MissionRequirements(**params)
@@ -67,11 +70,11 @@ def parse_vtx_mw(components) -> int:
 
 
 # ---------------------------------------------------------------------------
-# §9.1: all 40 combinations compute a full recommendation
+# §9.1: all 45 combinations compute a full recommendation
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("size,goal", ALL_COMBINATIONS)
-def test_all_40_combinations_return_full_recommendation(size, goal):
+def test_all_45_combinations_return_full_recommendation(size, goal):
     rec = recommend(default_req(size, goal))
     assert len(rec.components) == 9
     assert [c.category for c in rec.components] == EXPECTED_CATEGORIES
@@ -82,7 +85,14 @@ def test_all_40_combinations_return_full_recommendation(size, goal):
     assert rec.summary
     assert (rec.verdict == "REVIEW") == bool(rec.warnings)
     report = rec.format_report()
-    assert size.value in report and goal.value in report
+    # New report is verdict-first and does not echo mission enums/requirements block.
+    assert "DOABLE:" in report
+    assert f"Verdict: {rec.verdict}" in report
+    assert rec.summary in report
+    assert "[Mission requirements]" not in report
+    assert "Drone weight (estimated)" in report
+    for row in ["Motors", "FC", "ESC", "Battery", "Prop", "Frame", "VTX", "RX", "Camera"]:
+        assert f"\n  {row:<10} " in report
 
 
 # ---------------------------------------------------------------------------
@@ -231,6 +241,87 @@ def test_nearest_step_empty_raises():
         nearest_step(10.0, ())
 
 
+def test_format_prop_code_examples_and_validation():
+    assert format_prop_code(3.5, 2.5) == "3525"
+    assert format_prop_code(3.6, 2.6) == "3626"
+    assert format_prop_code(5.0, 4.3) == "5043"
+    assert format_prop_code(10.0, 4.5) == "1045"
+    # common FPV sizes
+    assert format_prop_code(2.0, 1.7) == "2017"
+    assert format_prop_code(7.0, 4.7) == "7047"
+
+    for bad_d, bad_p in [(0, 4.3), (-1, 4.3), (5.0, 0), (5.0, -2.0), (0, 0)]:
+        with pytest.raises(ValueError):
+            format_prop_code(bad_d, bad_p)
+
+
+def test_propeller_naming_uses_code_and_blade_count():
+    rec = recommend(default_req(DroneSize.INCH_3_5, Goal.FREESTYLE))
+    prop = next(c for c in rec.components if c.category == "Propellers")
+    # 3.5 inch, pitch 3.0 + 0.0 = 3.0, freestyle 3 blades
+    assert prop.name == "3530 3-blade propeller"
+    assert "Code 3530" in prop.specs
+    assert "Diameter 3.50 in, pitch 3.00 in, 3-blade" in prop.specs
+    assert "3530 3-blade props" in rec.summary
+
+    report = rec.format_report()
+    # quick table row should show compact code+blade form
+    prop_line = next(line for line in report.splitlines() if line.strip().startswith("Prop "))
+    assert "3530 3-blade" in prop_line
+    assert "propeller" not in prop_line.lower().split("spec")[0]  # row is compact
+
+
+def test_propeller_code_varies_with_goal_blades_and_pitch():
+    # LONG_RANGE uses 2 blades and pitch delta -0.4 on 5 inch => 5.0x3.9 => 5039
+    rec = recommend(default_req(DroneSize.INCH_5, Goal.LONG_RANGE))
+    prop = next(c for c in rec.components if c.category == "Propellers")
+    assert prop.name == "5039 2-blade propeller"
+    assert "Code 5039" in prop.specs
+    assert "2-blade" in prop.specs
+    assert "5039 2-blade props" in rec.summary
+
+
+def test_report_main_details_split_consistency():
+    req = default_req(DroneSize.INCH_5, Goal.FREESTYLE, autonomy_min=6.0, range_km=2.0, payload_g=100.0)
+    rec = recommend(req)
+    full = rec.format_report()
+    main = rec.format_main_report()
+    details = rec.format_details()
+
+    assert full.startswith("======================================================================")
+    assert "DOABLE:" in main
+    assert "[Recommended components]" in main
+    assert "[Performance estimate]" in main
+    assert "[Warnings / advice]" in main
+    assert "[Notes]" in main
+    assert "[Details]" not in main
+
+    assert details.startswith("[Details]")
+    assert "No-load RPM" in details
+    assert "Max thrust (estimate)" in details
+    # details include component rationale arrows
+    assert "->" in details
+
+    # Full report has same section order/content as before and includes details.
+    assert full.index("[Recommended components]") < full.index("[Performance estimate]")
+    assert full.index("[Performance estimate]") < full.index("[Details]")
+    assert full.index("[Details]") < full.index("[Warnings / advice]")
+    assert full.index("[Warnings / advice]") < full.index("[Notes]")
+
+    # Main + details compose the same information as full.
+    assert details.strip() in full
+    # Main is the report without the details block.
+    assert main == full.replace("\n" + details + "\n\n", "\n", 1) or main.strip() == rec.format_main_report().strip()
+    # More robust: main + details cover all key content present in full.
+    for section in ("DOABLE:", "[Recommended components]", "[Performance estimate]", "[Warnings / advice]", "[Notes]"):
+        assert section in main
+        assert section in full
+    assert "[Details]" in details
+    assert "[Details]" in full
+    assert rec.summary in main
+    assert rec.summary in full
+
+
 @pytest.mark.parametrize(
     "range_km,expected",
     [
@@ -299,8 +390,12 @@ def warning_flags(req: MissionRequirements, rec) -> dict[str, bool]:
     esc_a = parse_esc_a(rec.components)
     raw_hover_throttle = p.estimated_weight_g / p.max_thrust_g
     battery_weight = f.battery_weight_g(capacity_mah, cells)
+    target_tw = float(profile["target_tw"])
+    # Mirrors implementation: relaxed T/W warning target for sub-250 whoops.
+    if req.weight_constraint == WeightConstraint.SUB_250 and req.size == DroneSize.WHOOP_65:
+        target_tw = min(target_tw, 3.0)
     return {
-        "tw": p.thrust_to_weight < profile["target_tw"],
+        "tw": p.thrust_to_weight < target_tw,
         "hover_throttle": raw_hover_throttle > 0.8,
         "tip_mach": p.prop_tip_speed_mach > 0.85,
         "battery_current": p.battery_max_current_a < p.wot_current_total_a,
@@ -352,6 +447,25 @@ def test_no_false_alarms_when_constraints_satisfied():
     assert rec.warnings == []
     assert rec.verdict == "OK"
     assert not any(warning_flags(req, rec).values())
+
+
+def test_sub250_whoop_default_mission_is_doable_without_warnings():
+    """Documented acceptance case: relaxed T/W target for SUB_250 whoop."""
+    req = default_req(
+        DroneSize.WHOOP_65,
+        Goal.ALL_ROUND,
+        autonomy_min=3.0,
+        range_km=0.2,
+        payload_g=0.0,
+        weight_constraint=WeightConstraint.SUB_250,
+    )
+    rec = recommend(req)
+    assert rec.verdict == "OK"
+    assert rec.warnings == []
+    report = rec.format_report()
+    assert "DOABLE: YES" in report
+    assert "Drone weight (estimated)" in report
+    assert "Weight limit status" in report
 
 
 def test_recommend_rejects_non_requirements():

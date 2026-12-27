@@ -2,7 +2,7 @@
 
 A simple Python desktop tool that helps FPV drone pilots size a build from mission constraints.
 
-It asks for basic architecture constraints (drone size, goal, autonomy, range, payload, VTX preference) and recommends concrete component characteristics:
+It asks for basic architecture constraints (drone size, goal, autonomy, range, payload, VTX preference, weight constraint) and recommends concrete component characteristics:
 - battery type/capacity (cells `S`, `mAh`, `C` rating)
 - propeller size (diameter/pitch/blade count)
 - motor size and Kv
@@ -12,7 +12,7 @@ It asks for basic architecture constraints (drone size, goal, autonomy, range, p
 - VTX power
 - camera/receiver guidance
 
-The tool also shows performance estimates (weight, thrust-to-weight, hover throttle, current/power, flight time, range, prop tip speed) and warnings when a constraint is not satisfied.
+The tool also shows performance estimates (weight, thrust-to-weight, hover throttle, current/power, flight time, range, prop tip speed) and warnings when a constraint is not satisfied. Propeller recommendations are shown as a practical 4-digit FPV code plus blade count (for example `3530 3-blade`).
 
 ## Requirements
 
@@ -33,17 +33,19 @@ This opens the Tkinter UI directly.
 
 ## How to use
 
-1. Select a **Drone size** (Tiny Whoop to 10").
+1. Select a **Drone size** (Tiny Whoop to 10", including 3.5").
 2. Select a **Goal** (Freestyle, Racing, Cinematic, Long range, All-round).
 3. Enter mission constraints:
    - **Target autonomy (min)**
    - **Target one-way range (km)**
    - **Camera / payload (g)**
    - **VTX power (mW)** (`Auto` lets the tool pick based on range/goal)
+   - **Weight constraint** (`Sub 250 g (regulatory)` or `Over 250 g`)
 4. Click **Compute recommendation**.
-5. Review the component list, performance estimates, and warnings.
-6. Optionally click **Save report...** to export the report as a `.txt` file.
-7. Click **Formulas & help** to open `docs/FORMULAS.md` (or an in-app fallback message).
+5. Review the report: it starts with a clear `DOABLE: YES/NO` verdict (and why if not), then a compact component spec table (including prop code + blade count like `3530 3-blade`), then key performance/limit checks (including drone weight).
+6. Click **Show details** to expand the accordion with full component specs/rationale and extra performance metrics (hidden by default to keep the report readable).
+7. Optionally click **Save report...** to export the full report (main report + details) as a `.txt` file.
+8. Click **Formulas & help** to open an in-app formulas window that renders `docs/FORMULAS.md` as clean formatted content (headings, tables, bullets, code/equations) with no visible Markdown syntax. A built-in plain-text fallback is used if the doc is missing.
 
 ## Build a double-clickable `.exe` (Windows)
 
